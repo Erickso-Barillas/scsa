@@ -33,19 +33,24 @@ const ASSETS_TO_CACHE = [
   './Fotos/Tracto%20remolque/t6.png'
 ];
 
-// Instalación: Almacenar recursos estáticos en caché de inmediato
+// Instalación tolerante a fallos individuales
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
       .then(cache => {
-        console.log('Cache abierto correctamente. Descargando recursos offline...');
-        return cache.addAll(ASSETS_TO_CACHE);
+        console.log('Descargando recursos esenciales para el puesto de control...');
+        // Usamos Promise.all con catch individual para que si falta una foto, el SW se instale igual
+        return Promise.all(
+          ASSETS_TO_CACHE.map(url => {
+            return cache.add(url).catch(err => console.warn('No se pudo cachear el archivo individual:', url, err));
+          })
+        );
       })
       .then(() => self.skipWaiting())
   );
 });
 
-// Activación: Elimina versiones antiguas de caché para evitar conflictos
+// Activación: Limpieza inmediata
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys().then(keys => Promise.all(
@@ -54,27 +59,19 @@ self.addEventListener('activate', event => {
   );
 });
 
-// Intercepción de Peticiones: Estrategia Estrícta Offline para PWAs
+// Intercepción inteligente (Estrategia: Caché Primero para velocidad offline)
 self.addEventListener('fetch', event => {
-  // Ignorar peticiones que no sean del protocolo http o https (como extensiones de Chrome o esquemas raros)
-  if (!event.request.url.startsWith(self.location.origin)) return;
-
+  // Manejo exclusivo de recursos locales o fuentes conocidas
   event.respondWith(
     caches.match(event.request).then(cachedResponse => {
       if (cachedResponse) {
-        // Si el archivo está en caché, lo devuelve instantáneamente y actualiza el caché de fondo si hay red
-        fetch(event.request).then(networkResponse => {
-          if (networkResponse.status === 200) {
-            caches.open(CACHE_NAME).then(cache => cache.put(event.request, networkResponse));
-          }
-        }).catch(() => {/* Ignorar errores de red cuando está offline */});
-        
+        // Retorno inmediato desde la tablet
         return cachedResponse;
       }
 
-      // Si no está en caché, va a buscarlo a la red
+      // Si no está cacheado (como la fuente de Google), intenta ir a la red
       return fetch(event.request).catch(() => {
-        // Si falla la red y se solicita una navegación, redirige al index local
+        // SI NO HAY RED y es la carga inicial de la página, forzamos el index.html de la memoria local
         if (event.request.mode === 'navigate') {
           return caches.match('./index.html');
         }
